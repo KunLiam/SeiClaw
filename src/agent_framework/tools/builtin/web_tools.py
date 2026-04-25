@@ -1,0 +1,148 @@
+"""
+免费、免 API Key 的公开 HTTP 工具（适合示例与个人使用）。
+
+说明：第三方服务条款与稳定性以对方为准；生产环境请自行加缓存、限流与错误监控。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, List
+
+import httpx
+
+from agent_framework.tools.base import Tool
+from agent_framework.tools.decorators import tool
+
+
+async def _get_json(client: httpx.AsyncClient, url: str, *, params: dict[str, Any] | None = None) -> Any:
+    r = await client.get(url, params=params, timeout=15.0)
+    r.raise_for_status()
+    return r.json()
+
+
+@tool(
+    name="get_weather",
+    description="查询指定地点的当前天气概况（气温、湿度、风速等）。使用免费 Open-Meteo，无需密钥。",
+)
+async def get_weather(location: str) -> str:
+    loc = (location or "").strip()
+    if not loc:
+        return "请提供城市或地区名称，例如：北京、上海、广州。"
+    async with httpx.AsyncClient() as client:
+        geo = await _get_json(
+            client,
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={"name": loc, "count": 1, "language": "zh", "format": "json"},
+        )
+        results = geo.get("results") or []
+        if not results:
+            return f"未找到与「{loc}」匹配的地点，请换更具体的名称试试。"
+        g0 = results[0]
+        lat, lon = g0["latitude"], g0["longitude"]
+        name = g0.get("name", loc)
+        admin = g0.get("admin1", "")
+        country = g0.get("country", "")
+        place = ", ".join(x for x in (name, admin, country) if x)
+
+        fc = await _get_json(
+            client,
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat,
+                "longitude": lon,
+                "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+                "timezone": "auto",
+            },
+        )
+        cur = fc.get("current") or {}
+        t = cur.get("temperature_2m")
+        h = cur.get("relative_humidity_2m")
+        w = cur.get("wind_speed_10m")
+        time = cur.get("time", "")
+        lines = [f"地点：{place}（坐标约 {lat:.2f}, {lon:.2f}）", f"观测时间（当地）：{time}"]
+        if t is not None:
+            lines.append(f"气温约 {t}°C")
+        if h is not None:
+            lines.append(f"相对湿度约 {h}%")
+        if w is not None:
+            lines.append(f"10m 风速约 {w} km/h")
+        lines.append("\n数据来自 Open-Meteo，仅供参考。")
+        return "\n".join(lines)
+
+
+@tool(
+    name="wikipedia_search",
+    description="在维基百科中搜索词条标题与简介链接（中文站）。适合事实类、名词解释类问题。",
+)
+async def wikipedia_search(query: str, limit: int = 5) -> str:
+    q = (query or "").strip()
+    if not q:
+        return "请提供要搜索的关键词。"
+    lim = max(1, min(int(limit or 5), 10))
+    async with httpx.AsyncClient() as client:
+        data = await _get_json(
+            client,
+            "https://zh.wikipedia.org/w/api.php",
+            params={
+                "action": "opensearch",
+                "search": q,
+                "limit": lim,
+                "namespace": "0",
+                "format": "json",
+                "utf8": 1,
+            },
+        )
+    if not isinstance(data, list) or len(data) < 4:
+        return "维基接口返回格式异常。"
+    titles: List[str] = data[1] or []
+    descs: List[str] = data[2] or []
+    urls: List[str] = data[3] or []
+    if not titles:
+        return f"中文维基未找到与「{q}」直接匹配的条目，可换个关键词。"
+    lines = [f"维基百科（中文）与「{q}」相关的结果："]
+    for i, title in enumerate(titles):
+        d = descs[i] if i < len(descs) else ""
+        u = urls[i] if i < len(urls) else ""
+        lines.append(f"- {title}: {d or '（无摘要）'} {u}".strip())
+    lines.append("\n正文请以用户点击链接查阅为准。")
+    return "\n".join(lines)
+
+
+@tool(
+    name="exchange_rate",
+    description="查询两种 ISO 货币代码之间的汇率（如 USD 对 CNY）。使用免费 Frankfurter API，无需密钥。",
+)
+async def exchange_rate(from_currency: str, to_currency: str = "CNY") -> str:
+    base = (from_currency or "USD").strip().upper()
+    target = (to_currency or "CNY").strip().upper()
+    async with httpx.AsyncClient() as client:
+        j = await _get_json(
+            client,
+            "https://api.frankfurter.app/latest",
+            params={"from": base, "to": target},
+        )
+    rates = j.get("rates") or {}
+    date = j.get("date", "")
+    if not rates:
+        return f"未获取到 {base}→{target} 的汇率，请检查货币代码（如 USD、EUR、CNY）。"
+    rate = rates.get(target)
+    if rate is None:
+        return f"返回中未包含 {target}，原始数据：{json.dumps(j, ensure_ascii=False)}"
+    return f"1 {base} ≈ {rate} {target}（日期 {date}，Frankfurter 公开数据，仅供参考。）"
+
+
+@tool(
+    name="random_fact",
+    description="返回一条随机冷知识（英文）。来自公开 uselessfacts 接口，仅供娱乐。",
+)
+async def random_fact() -> str:
+    async with httpx.AsyncClient() as client:
+        j = await _get_json(client, "https://uselessfacts.jsph.pl/api/v2/facts/random", params={"language": "en"})
+    text = j.get("text") or json.dumps(j, ensure_ascii=False)
+    return f"{text}\n\n（来源: uselessfacts.jsph.pl）"
+
+
+def builtin_web_tools() -> List[Tool]:
+    """供示例或自建 Agent 一键注册。"""
+    return [get_weather, wikipedia_search, exchange_rate, random_fact]

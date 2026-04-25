@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "my-unique-agent",
+  "llm": {
+    "model": "gpt-4o-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "base_url_env": "OPENAI_BASE_URL"
+  },
+  "memory": {
+    "mode": "hybrid_inmemory"
+  },
+  "max_iterations": 12,
+  "verbose": true
+}
