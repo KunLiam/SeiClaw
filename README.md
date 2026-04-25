@@ -15,6 +15,9 @@ SeiClaw/
 ├── agentfw.cmd / agentfw.ps1   # Windows 下快捷调用 CLI（可选）
 ├── examples/
 │   └── customer_service.py     # 通用智能体演示（默认多轮）
+├── scripts/
+│   ├── seiclaw_gui_launcher.py # Windows GUI 启动入口（给 PyInstaller 用）
+│   └── build_exe.ps1           # 一键打包 exe
 ├── tests/
 └── src/
     └── agent_framework/
@@ -23,6 +26,7 @@ SeiClaw/
         ├── core/               # BaseAgent、ReAct、TaskPlanner
         ├── memory/             # 短期 / 长期 / HybridMemory
         ├── tools/              # 注册表、@tool、内置工具
+        ├── gui/                # 桌面聊天 UI（Tkinter）
         ├── harness/            # 配置、会话落盘、协调占位
         └── evaluators/         # token / 耗时等轻量统计
 ```
@@ -116,6 +120,30 @@ setx OPENAI_MODEL "gpt-4o-mini"
 
 ## 快速运行
 
+### 三种使用方法（最短路径）
+
+先在项目根准备好 `.env`（至少有 `OPENAI_API_KEY`，若使用兼容网关再加 `OPENAI_BASE_URL`、`OPENAI_MODEL`）。
+
+1) **命令行多轮示例（直接跑 Python）**
+
+```bash
+python examples/customer_service.py
+```
+
+1) **桌面 GUI（开发环境直接启动）**
+
+```bash
+seiclaw-gui
+```
+
+1) **打包 Windows EXE（默认快速模式）**
+
+```powershell
+.\scripts\build_exe.ps1
+```
+
+打包完成后可执行文件在：`dist\SeiClaw.exe`。
+
 **CLI：**
 
 ```bash
@@ -136,6 +164,61 @@ python examples/customer_service.py --single "你好，介绍一下你自己"
 # 打开迭代日志：
 python examples/customer_service.py -v
 ```
+
+**桌面 UI（Windows）：**
+
+```bash
+pip install -e .
+seiclaw-gui
+# 或（不安装也能直接启动）
+python scripts/seiclaw_gui_launcher.py
+# 或（已安装后）
+python -m agent_framework.gui.app
+```
+
+默认就是连续对话（多轮）；不再限定“政务客服”场景。
+
+提示：
+
+- UI 结构已调整为：左侧会话列表（新建/切换/删除）、中间聊天区、底部输入框 + 模型选择。
+- 聊天区采用头像 + 消息气泡样式，并支持深色模式切换。
+- 聊天消息支持鼠标选中复制与 `Ctrl+C`，同时支持右键复制（单条或整段会话）；输入框/设置输入项支持复制粘贴右键菜单。
+- 左侧会话列表支持双击标题重命名。
+- 连接配置放在左侧「设置」弹窗里，不再占用聊天主界面。
+- 顶栏提供连接健康指示灯（绿/黄/红）；网络波动时会自动重试 1 次再报错。
+- 工具调用支持可视化日志（如“正在调用工具：get_weather ...”“工具已完成：get_weather”）。
+- 可以在「设置」弹窗里填写 `OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL`，点击「保存到 .env」后再点「重载配置」即可，无需手改文件。
+- 如需让智能体调用本机 ADB，请在「设置」里勾选“启用 ADB 本地工具（高风险）”，保存后重载配置。
+- `OPENAI_API_KEY` 支持「显示/隐藏」切换，避免误输；并可点击「测试连接」即时验证 key + base_url + model 是否可用。
+- 如果缺少 API Key，窗口不会退出；补全后点「重载配置」即可继续使用。
+- 终端偶尔出现 `libpng warning: tRNS: invalid with alpha channel`，通常是 Tk 图形库输出的图片警告，不影响聊天与打包 exe。
+
+## 打包 EXE（Windows）
+
+在项目根执行：
+
+```powershell
+# 快速模式（默认，日常使用，速度更快）
+.\scripts\build_exe.ps1
+
+# 发布模式（慢一些：clean + 升级 pip）
+.\scripts\build_exe.ps1 -Release
+```
+
+说明：
+
+- 快速模式会跳过重复安装，并排除常见重依赖（如 jupyter/pandas/scipy 等）以缩短打包时间。
+- 发布模式会执行 clean 并使用更完整的依赖收集策略（兼容性优先，速度更慢）。
+
+产物位置：`dist\SeiClaw.exe`
+
+使用注意：
+
+- 把 `.env` 放在 `SeiClaw.exe` 同目录（最简单）
+- 或提前在系统环境变量里设置 `OPENAI_API_KEY`
+- 若使用兼容网关（如硅基流动），还要设置 `OPENAI_BASE_URL` 与 `OPENAI_MODEL`
+- 若要开放本机 ADB 工具，设置 `SEICLAW_ENABLE_ADB=1`（默认 `0`）
+- 若模型回答经常被截断，可在 `.env` 调高 `SEICLAW_MAX_OUTPUT_TOKENS`（默认 `1400`）
 
 **最小代码（直接使用框架 API）：**
 

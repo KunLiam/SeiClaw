@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent_framework.core.types import AgentState, Message
 from agent_framework.tools.registry import ToolRegistry
@@ -21,6 +21,9 @@ class BaseAgent:
         tool_registry: Optional[ToolRegistry] = None,
         max_iterations: int = 10,
         verbose: bool = True,
+        llm_timeout_s: float = 45.0,
+        max_output_tokens: int = 1200,
+        event_callback: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     ) -> None:
         self.llm = llm_client
         self.model = model
@@ -28,11 +31,14 @@ class BaseAgent:
         self.tools = tool_registry
         self.max_iterations = max_iterations
         self.verbose = verbose
+        self.llm_timeout_s = llm_timeout_s
+        self.max_output_tokens = max_output_tokens
+        self.event_callback = event_callback
         self.state = AgentState.IDLE
         self.conversation_history: List[Message] = []
         self._log = get_logger(self.__class__.__name__)
         # `"none"` = 本回合禁止工具（由子类按场景设置）；`None` = 交给 API 默认 auto
-        self._tool_choice: Optional[str] = None
+        self._tool_choice: Any = None
 
     def replace_history(self, messages: List[Message]) -> None:
         """Restore or replace transcript (e.g. session load)."""
@@ -42,9 +48,21 @@ class BaseAgent:
         if self.verbose:
             self._log.info(msg)
 
+    def _emit_event(self, event: str, payload: Dict[str, Any]) -> None:
+        if not self.event_callback:
+            return
+        try:
+            self.event_callback(event, payload)
+        except Exception:
+            # Do not break core agent flow on UI/logging callback errors.
+            return
+
     async def run(self, user_input: str, *, tool_choice: Optional[str] = None) -> str:
         """tool_choice: 传入 ``\"none\"`` 时本回合禁止函数调用（适合纯闲聊/常识题）。"""
-        self._tool_choice = tool_choice
+        requested_tool_choice: Any = tool_choice
+        self._tool_choice = requested_tool_choice
+        forced_tool_once = False
+        tool_log_once: set[str] = set()
         self.conversation_history.append(Message(role="user", content=user_input, timestamp=time.time()))
         self.state = AgentState.THINKING
 
@@ -69,7 +87,7 @@ class BaseAgent:
                     )
                 )
 
-                tool_results = await self._execute_tools(tool_calls)
+                tool_results = await self._execute_tools(tool_calls, tool_log_once=tool_log_once)
                 for tr in tool_results:
                     self.conversation_history.append(
                         Message(
@@ -81,9 +99,21 @@ class BaseAgent:
                         )
                     )
                 self.state = AgentState.THINKING
+                # 兜底强制仅用于“触发一次工具调用”；拿到工具结果后恢复默认 auto。
+                if forced_tool_once and requested_tool_choice is None:
+                    self._tool_choice = None
                 continue
 
             final_text = assistant_message.content or ""
+            # 某些模型会输出类似 {get_weather(...)} 文本而不返回结构化 tool_calls，这里做一次兜底强制调用。
+            if (not forced_tool_once) and self.tools and self._tool_choice != "none":
+                forced_tool = self._infer_tool_from_query(user_input)
+                if forced_tool and self.tools.get_tool(forced_tool):
+                    self._agent_log(f"未触发 tool_calls，兜底强制工具: {forced_tool}")
+                    self._tool_choice = {"type": "function", "function": {"name": forced_tool}}
+                    forced_tool_once = True
+                    continue
+
             self.state = AgentState.IDLE
             self.conversation_history.append(Message(role="assistant", content=final_text, timestamp=time.time()))
             if self.memory and hasattr(self.memory, "remember"):
@@ -97,6 +127,19 @@ class BaseAgent:
 
         self.state = AgentState.ERROR
         return "超过最大迭代次数，任务未完成"
+
+    @staticmethod
+    def _infer_tool_from_query(query: str) -> Optional[str]:
+        q = (query or "").lower()
+        if any(k in q for k in ("天气", "weather", "温度", "湿度")):
+            return "get_weather"
+        if any(k in q for k in ("汇率", "兑换", "exchange rate")):
+            return "exchange_rate"
+        if any(k in q for k in ("维基", "百科", "wikipedia")):
+            return "wikipedia_search"
+        if any(k in q for k in ("冷知识", "random fact", "facts")):
+            return "random_fact"
+        return None
 
     async def _retrieve_context(self, query: str) -> str:
         if not self.memory:
@@ -152,6 +195,8 @@ class BaseAgent:
             "model": self.model,
             "messages": messages,
             "temperature": 0.2,
+            "timeout": self.llm_timeout_s,
+            "max_tokens": self.max_output_tokens,
         }
         if self.tools and self.tools.get_tool_schemas() and self._tool_choice != "none":
             kwargs["tools"] = self.tools.get_tool_schemas()
@@ -173,7 +218,7 @@ class BaseAgent:
             )
         return out
 
-    async def _execute_tools(self, tool_calls: Any) -> List[Dict[str, Any]]:
+    async def _execute_tools(self, tool_calls: Any, *, tool_log_once: Optional[set[str]] = None) -> List[Dict[str, Any]]:
         results: List[Dict[str, Any]] = []
         if not self.tools:
             return results
@@ -186,8 +231,19 @@ class BaseAgent:
                 args = {}
 
             self._agent_log(f"调用工具: {name} | 参数: {args}")
+            should_emit = tool_log_once is None or name not in tool_log_once
+            started_at = time.perf_counter()
+            if should_emit:
+                self._emit_event("tool_start", {"name": name, "args": args})
             tool = self.tools.get_tool(name)
             if not tool:
+                if should_emit:
+                    self._emit_event(
+                        "tool_end",
+                        {"name": name, "ok": False, "error": f"unknown tool: {name}", "elapsed_s": 0.0},
+                    )
+                    if tool_log_once is not None:
+                        tool_log_once.add(name)
                 results.append(
                     {
                         "tool_call_id": call.id,
@@ -198,6 +254,11 @@ class BaseAgent:
                 continue
             try:
                 payload = await tool.execute(**args)
+                elapsed_s = round(time.perf_counter() - started_at, 2)
+                if should_emit:
+                    self._emit_event("tool_end", {"name": name, "ok": True, "elapsed_s": elapsed_s})
+                    if tool_log_once is not None:
+                        tool_log_once.add(name)
                 results.append(
                     {
                         "tool_call_id": call.id,
@@ -206,6 +267,11 @@ class BaseAgent:
                     }
                 )
             except Exception as e:
+                elapsed_s = round(time.perf_counter() - started_at, 2)
+                if should_emit:
+                    self._emit_event("tool_end", {"name": name, "ok": False, "error": str(e), "elapsed_s": elapsed_s})
+                    if tool_log_once is not None:
+                        tool_log_once.add(name)
                 results.append(
                     {
                         "tool_call_id": call.id,

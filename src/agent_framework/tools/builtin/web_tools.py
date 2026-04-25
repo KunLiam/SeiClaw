@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, List
 
 import httpx
@@ -29,46 +30,77 @@ async def get_weather(location: str) -> str:
     loc = (location or "").strip()
     if not loc:
         return "请提供城市或地区名称，例如：北京、上海、广州。"
-    async with httpx.AsyncClient() as client:
-        geo = await _get_json(
-            client,
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": loc, "count": 1, "language": "zh", "format": "json"},
-        )
-        results = geo.get("results") or []
-        if not results:
-            return f"未找到与「{loc}」匹配的地点，请换更具体的名称试试。"
-        g0 = results[0]
-        lat, lon = g0["latitude"], g0["longitude"]
-        name = g0.get("name", loc)
-        admin = g0.get("admin1", "")
-        country = g0.get("country", "")
-        place = ", ".join(x for x in (name, admin, country) if x)
+    # The model may pass natural-language phrases as location.
+    # Example: "现在长春市朝阳区的天气情况如何" -> "长春市朝阳区"
+    loc = re.sub(r"^(现在|请问|帮我|麻烦|查询一下|查一下)", "", loc)
+    loc = re.sub(r"(的)?(天气|气温|温度|湿度|风速)(情况)?(如何|怎么样|呢|是多少)?[？?]?$", "", loc).strip()
+    loc = loc.strip("，,。.!！？? ")
+    if not loc:
+        return "地点名称不够明确，请直接给我城市或区县名，例如：长春市朝阳区。"
 
-        fc = await _get_json(
-            client,
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": lat,
-                "longitude": lon,
-                "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-                "timezone": "auto",
-            },
-        )
-        cur = fc.get("current") or {}
-        t = cur.get("temperature_2m")
-        h = cur.get("relative_humidity_2m")
-        w = cur.get("wind_speed_10m")
-        time = cur.get("time", "")
-        lines = [f"地点：{place}（坐标约 {lat:.2f}, {lon:.2f}）", f"观测时间（当地）：{time}"]
-        if t is not None:
-            lines.append(f"气温约 {t}°C")
-        if h is not None:
-            lines.append(f"相对湿度约 {h}%")
-        if w is not None:
-            lines.append(f"10m 风速约 {w} km/h")
-        lines.append("\n数据来自 Open-Meteo，仅供参考。")
-        return "\n".join(lines)
+    try:
+        async with httpx.AsyncClient() as client:
+            candidate_names = [loc]
+            if "市" in loc and not loc.endswith("市"):
+                candidate_names.append(loc.split("市")[0] + "市")
+            candidate_names.append(re.sub(r"(区|县|旗|镇|乡|街道)$", "", loc))
+            # Keep order while removing empty/duplicate candidates.
+            dedup_candidates: list[str] = []
+            for name in candidate_names:
+                clean_name = (name or "").strip()
+                if clean_name and clean_name not in dedup_candidates:
+                    dedup_candidates.append(clean_name)
+
+            g0 = None
+            for candidate in dedup_candidates:
+                geo = await _get_json(
+                    client,
+                    "https://geocoding-api.open-meteo.com/v1/search",
+                    params={"name": candidate, "count": 1, "language": "zh", "format": "json"},
+                )
+                results = geo.get("results") or []
+                if results:
+                    g0 = results[0]
+                    break
+            if not g0:
+                return f"未找到与「{loc}」匹配的地点，请换更具体的名称试试。"
+
+            lat, lon = g0["latitude"], g0["longitude"]
+            name = g0.get("name", loc)
+            admin = g0.get("admin1", "")
+            country = g0.get("country", "")
+            place = ", ".join(x for x in (name, admin, country) if x)
+
+            fc = await _get_json(
+                client,
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": lat,
+                    "longitude": lon,
+                    "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+                    "timezone": "auto",
+                },
+            )
+            cur = fc.get("current") or {}
+            t = cur.get("temperature_2m")
+            h = cur.get("relative_humidity_2m")
+            w = cur.get("wind_speed_10m")
+            time = cur.get("time", "")
+            lines = [f"地点：{place}（坐标约 {lat:.2f}, {lon:.2f}）", f"观测时间（当地）：{time}"]
+            if t is not None:
+                lines.append(f"气温约 {t}°C")
+            if h is not None:
+                lines.append(f"相对湿度约 {h}%")
+            if w is not None:
+                lines.append(f"10m 风速约 {w} km/h")
+            lines.append("\n数据来自 Open-Meteo，仅供参考。")
+            return "\n".join(lines)
+    except httpx.TimeoutException:
+        return "天气服务请求超时了，请稍后重试（可尝试更短地点名，如“长春朝阳区”）。"
+    except httpx.HTTPError as exc:
+        return f"天气服务暂时不可用（网络或接口异常：{exc.__class__.__name__}），请稍后重试。"
+    except Exception as exc:
+        return f"天气查询暂时失败（{exc.__class__.__name__}），请稍后重试。"
 
 
 @tool(
