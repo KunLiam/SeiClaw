@@ -28,7 +28,7 @@ async def main() -> None:
     reg.register_many([*builtin_web_tools()])
     agent = BaseAgent(
         llm,
-        model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        model=os.environ.get("OPENAI_MODEL", "Qwen/Qwen2.5-72B-Instruct"),
         memory_manager=HybridMemory(InMemoryShortTermMemory(), InMemoryLongTermMemory()),
         tool_registry=reg,
         max_iterations=12,

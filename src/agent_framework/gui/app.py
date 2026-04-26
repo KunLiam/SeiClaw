@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import itertools
+import mimetypes
 import os
 import queue
 import sys
@@ -9,29 +11,34 @@ import threading
 import tkinter as tk
 import unicodedata
 from pathlib import Path
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Coroutine, Optional
 
 from openai import AsyncOpenAI
 from openai import APIConnectionError, APITimeoutError
 
 from agent_framework.core.agent import BaseAgent
+from agent_framework.defaults import DEFAULT_LLM_MODEL
 from agent_framework.harness.config import LLMConfig
+from agent_framework.harness.env_flags import seiclaw_feature_enabled
 from agent_framework.harness.secrets import resolve_api_key, resolve_base_url
 from agent_framework.memory.hybrid import HybridMemory
 from agent_framework.memory.long_term import InMemoryLongTermMemory
 from agent_framework.memory.short_term import InMemoryShortTermMemory
-from agent_framework.tools.builtin import builtin_adb_tools, builtin_web_tools
+from agent_framework.tools.builtin import builtin_adb_tools, builtin_host_shell_tools, builtin_web_tools
 from agent_framework.tools.registry import ToolRegistry
 
 DEFAULT_MODELS = [
-    # Fast / low-latency options (recommended for chat responsiveness)
+    # 硅基流动等：请与控制台「模型列表」一致；VL-7B 部分账号/时段会 20012，可优先试 32B。
+    "Qwen/Qwen2.5-VL-32B-Instruct",
+    "Qwen/Qwen2.5-VL-72B-Instruct",
+    "Qwen/Qwen2.5-VL-7B-Instruct",
+    # Fast / low-latency text (不支持发图，网关会报非 VLM)
     "Qwen/Qwen3-8B",
     "Qwen/Qwen3-14B",
     "Qwen/Qwen3-32B",
     "Pro/deepseek-ai/DeepSeek-V3.1-Terminus",
-    # Balanced options
-    "gpt-4o-mini",
+    # Balanced text
     "Qwen/Qwen2.5-72B-Instruct",
     "Pro/deepseek-ai/DeepSeek-V3.2",
     # High capability options (may be slower)
@@ -40,6 +47,51 @@ DEFAULT_MODELS = [
     "Pro/moonshotai/Kimi-K2.5",
     "Pro/moonshotai/Kimi-K2.6",
 ]
+
+
+def _model_likely_supports_vision(model: str) -> bool:
+    """Heuristic: SiliconFlow 等网关对非 VLM 发图会返回 20041。"""
+    m = (model or "").strip().lower()
+    if not m:
+        return False
+    if any(
+        tok in m
+        for tok in (
+            "-vl",
+            "/vl",
+            "vl-",
+            "vl/",
+            "qwen-vl",
+            "vision",
+            "pixtral",
+            "llava",
+            "internvl",
+            "glm-4v",
+            "4o-mini",
+            "gpt-4o",
+            "gpt-4-turbo",
+        )
+    ):
+        return True
+    if m.startswith("gpt-4o"):
+        return True
+    return False
+
+
+def _text_suggests_local_shell(text: str) -> bool:
+    """用户是否在要求本机建目录 / 执行 shell（用于发送前提示开启开关）。"""
+    q = (text or "").strip().lower()
+    if not q:
+        return False
+    if "mkdir" in q or q.strip().startswith("cmd ") or "powershell" in q:
+        return True
+    if "盘" in q and ("文件夹" in q or "目录" in q):
+        return any(k in q for k in ("创建", "新建", "建立", "建", "删", "删除"))
+    if any(k in q for k in ("创建文件夹", "新建文件夹", "创建目录", "建立文件夹")):
+        return True
+    if "本机" in q or "本地" in q:
+        return "盘" in q or "文件夹" in q or "目录" in q or "cmd" in q
+    return False
 
 
 def _load_dotenv_files() -> None:
@@ -74,7 +126,14 @@ class UniversalAssistantAgent(BaseAgent):
             + "- 你是通用智能体助手，可进行多轮对话、解释、写作、代码协助与通识问答。\n"
             + "- 用户需要实时天气时调用 get_weather；需要百科摘要/链接时调用 wikipedia_search；"
             + "需要汇率时调用 exchange_rate；要随机冷知识时调用 random_fact。\n"
-            + "- 未明确需要外部信息时，优先直接回答，不强行调用工具。\n"
+            + "- 当用户消息中包含图片时，请结合图像内容与文字问题作答（需当前所选模型支持视觉/多模态）。\n"
+            + "- **若工具列表中出现 write_file**：用户要把上一段文字/摘要保存为 .txt（或 .md 等）到指定路径时，"
+            + "应调用 write_file(path, content)，不要用 echo 拼长中文。\n"
+            + "- **若工具列表中出现 local_shell**：用户要求在本机创建/删除目录、列出磁盘路径、执行可验证命令时，"
+            + "**必须调用 local_shell** 并据工具返回的 stdout/stderr/returncode 回答；"
+            + "**禁止**只粘贴 `mkdir`/`cmd` 教程或声称「已创建」却未实际调用工具。\n"
+            + "- 若工具列表中**没有**上述工具，应明确说明「当前环境未启用本机命令」，不要假装已执行。\n"
+            + "- 未明确需要外部信息或本机命令时，优先直接回答，不强行调用工具。\n"
         )
 
 
@@ -106,7 +165,8 @@ class DesktopChatApp:
         self.model_var = tk.StringVar()
         self.show_key_var = tk.BooleanVar(value=False)
         self.dark_mode_var = tk.BooleanVar(value=False)
-        self.enable_adb_var = tk.BooleanVar(value=False)
+        self.enable_adb_var = tk.BooleanVar(value=True)
+        self.enable_host_shell_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="就绪")
         self.health_var = tk.StringVar(value="连接健康")
         self.palette: dict[str, str] = {}
@@ -129,6 +189,7 @@ class DesktopChatApp:
         self.root.bind_all("<MouseWheel>", self._on_global_mousewheel, add="+")
         self.root.bind_all("<Button-4>", self._on_global_mousewheel, add="+")
         self.root.bind_all("<Button-5>", self._on_global_mousewheel, add="+")
+        self._pending_image_dataurls: list[str] = []
         self._new_chat()
         self._append("助手", "欢迎使用 SeiClaw。你可以在左侧创建/切换对话。", persist=False)
         if not self._has_config():
@@ -352,11 +413,20 @@ class DesktopChatApp:
         self.input_box.grid(row=0, column=0, sticky="ew")
         self.input_box.bind("<Return>", self._on_send)
         self._bind_entry_context_menu(self.input_box)
+        self.attach_image_btn = self._make_smooth_button(
+            input_row, text="图片", command=self._attach_images, role="secondary", width=6
+        )
+        self.attach_image_btn.grid(row=0, column=1, padx=(8, 0))
         self.send_btn = self._make_smooth_button(input_row, text="发送", command=self._on_send, role="primary")
-        self.send_btn.grid(row=0, column=1, padx=(8, 0))
+        self.send_btn.grid(row=0, column=2, padx=(8, 0))
+
+        self.attach_hint_var = tk.StringVar(value="")
+        ttk.Label(composer, textvariable=self.attach_hint_var, style="Muted.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
 
         model_row = ttk.Frame(composer, style="Main.TFrame")
-        model_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        model_row.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(model_row, text="模型", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 8))
         self.model_combo = ttk.Combobox(
             model_row,
@@ -468,10 +538,15 @@ class DesktopChatApp:
         _load_dotenv_files()
         self.api_key_var.set(os.environ.get("OPENAI_API_KEY") or os.environ.get("SILICONFLOW_API_KEY") or "")
         self.base_url_var.set(os.environ.get("OPENAI_BASE_URL") or os.environ.get("SILICONFLOW_BASE_URL") or "")
-        self.model_var.set(os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
-        self.enable_adb_var.set(
-            (os.environ.get("SEICLAW_ENABLE_ADB", "").strip().lower() in {"1", "true", "yes", "on"})
-        )
+        self.model_var.set(os.environ.get("OPENAI_MODEL", DEFAULT_LLM_MODEL))
+        adb_on = seiclaw_feature_enabled("SEICLAW_ENABLE_ADB", default=True)
+        shell_on = seiclaw_feature_enabled("SEICLAW_ENABLE_HOST_SHELL", default=True)
+        self.enable_adb_var.set(adb_on)
+        self.enable_host_shell_var.set(shell_on)
+        for key, on in (("SEICLAW_ENABLE_ADB", adb_on), ("SEICLAW_ENABLE_HOST_SHELL", shell_on)):
+            cur = os.environ.get(key)
+            if cur is None or str(cur).strip() == "":
+                os.environ[key] = "1" if on else "0"
 
     def _toggle_key_visibility(self) -> None:
         if hasattr(self, "api_key_entry"):
@@ -489,15 +564,17 @@ class DesktopChatApp:
         lines = [
             "OPENAI_API_KEY=" + api_key,
             "OPENAI_BASE_URL=" + base_url,
-            "OPENAI_MODEL=" + (model or "gpt-4o-mini"),
+            "OPENAI_MODEL=" + (model or DEFAULT_LLM_MODEL),
             "SEICLAW_ENABLE_ADB=" + ("1" if self.enable_adb_var.get() else "0"),
+            "SEICLAW_ENABLE_HOST_SHELL=" + ("1" if self.enable_host_shell_var.get() else "0"),
         ]
         env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         os.environ["OPENAI_API_KEY"] = api_key
         os.environ["OPENAI_BASE_URL"] = base_url
-        os.environ["OPENAI_MODEL"] = model or "gpt-4o-mini"
+        os.environ["OPENAI_MODEL"] = model or DEFAULT_LLM_MODEL
         os.environ["SEICLAW_ENABLE_ADB"] = "1" if self.enable_adb_var.get() else "0"
+        os.environ["SEICLAW_ENABLE_HOST_SHELL"] = "1" if self.enable_host_shell_var.get() else "0"
 
         self._append("助手", f"配置已保存到：{env_path}", persist=False)
         messagebox.showinfo("保存成功", f"已保存到：{env_path}\n请点击设置里的「重载配置」生效。")
@@ -521,6 +598,8 @@ class DesktopChatApp:
         tools = [*builtin_web_tools()]
         if self.enable_adb_var.get():
             tools.extend(builtin_adb_tools())
+        if self.enable_host_shell_var.get():
+            tools.extend(builtin_host_shell_tools())
         reg.register_many(tools)
 
         def event_cb(event: str, payload: dict[str, Any]) -> None:
@@ -575,6 +654,7 @@ class DesktopChatApp:
         state = tk.NORMAL if enabled and not self._running else tk.DISABLED
         self.send_btn.configure(state=state)
         self.input_box.configure(state=state)
+        self.attach_image_btn.configure(state=state)
         if not enabled:
             self.status_var.set("未就绪：请先在设置中填写 API Key")
             self._set_health("red", "未配置")
@@ -591,6 +671,7 @@ class DesktopChatApp:
             self._set_health("yellow", "请求中")
             self.send_btn.configure(state=tk.DISABLED)
             self.input_box.configure(state=tk.DISABLED)
+            self.attach_image_btn.configure(state=tk.DISABLED)
         else:
             self.status_var.set("就绪")
             self._sync_controls_state()
@@ -775,7 +856,62 @@ class DesktopChatApp:
             total += max(1, (cells + max(1, width_chars) - 1) // max(1, width_chars))
         return max(1, total)
 
+    def _refresh_attach_hint(self) -> None:
+        n = len(self._pending_image_dataurls)
+        if n <= 0:
+            self.attach_hint_var.set("")
+        else:
+            self.attach_hint_var.set(f"已选择 {n} 张图片，将随下一条消息发送（最多 4 张）。")
+
+    def _attach_images(self) -> None:
+        if self._running:
+            return
+        if not self._has_config():
+            messagebox.showwarning("尚未就绪", "请先在设置中配置 API Key。")
+            return
+        paths = filedialog.askopenfilenames(
+            parent=self.root,
+            title="选择图片（可多选）",
+            filetypes=[
+                ("图片", "*.png *.jpg *.jpeg *.gif *.webp *.bmp"),
+                ("全部", "*.*"),
+            ],
+        )
+        if not paths:
+            return
+        max_images = 4
+        max_bytes = 5 * 1024 * 1024
+        for raw in paths:
+            if len(self._pending_image_dataurls) >= max_images:
+                messagebox.showwarning("数量上限", f"最多同时附加 {max_images} 张图片。")
+                break
+            p = Path(raw)
+            try:
+                data = p.read_bytes()
+            except OSError as exc:
+                messagebox.showerror("读取失败", f"无法读取文件：{p}\n{exc}")
+                continue
+            if len(data) > max_bytes:
+                messagebox.showwarning("文件过大", f"单张图片请不超过 {max_bytes // (1024 * 1024)} MB：{p.name}")
+                continue
+            mime = mimetypes.guess_type(p.name)[0] or "image/png"
+            b64 = base64.standard_b64encode(data).decode("ascii")
+            self._pending_image_dataurls.append(f"data:{mime};base64,{b64}")
+        self._refresh_attach_hint()
+
+    @staticmethod
+    def _build_user_content_parts(text: str, image_data_urls: list[str]) -> list[dict[str, Any]]:
+        parts: list[dict[str, Any]] = []
+        body = (text or "").strip() or ("请根据图片内容回答。" if image_data_urls else "")
+        if body:
+            parts.append({"type": "text", "text": body})
+        for url in image_data_urls:
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+        return parts
+
     def _new_chat(self) -> None:
+        self._pending_image_dataurls.clear()
+        self._refresh_attach_hint()
         sid = next(self._session_id_counter)
         title = "未命名对话"
         session = ChatSession(session_id=sid, title=title)
@@ -888,18 +1024,46 @@ class DesktopChatApp:
             messagebox.showwarning("尚未就绪", "请先在设置中配置 API Key。")
             return
         text = self.input_box.get().strip()
-        if not text:
+        image_urls = list(self._pending_image_dataurls)
+        if not text and not image_urls:
             return
         session = self.current_session
         if session is None:
             messagebox.showwarning("无会话", "请先新建一个对话。")
             return
-        self._update_session_title_from_user_text(session, text)
+        if text and _text_suggests_local_shell(text) and not self.enable_host_shell_var.get():
+            messagebox.showwarning(
+                "请先开启「本机 shell」",
+                "你这句话像是在本机创建目录或执行命令。\n\n"
+                "请点左侧「设置」→ 勾选「允许本机 shell 命令」→「保存到 .env」。\n"
+                "保存后在本对话继续发送即可（程序会自动重新加载工具）；若仍无工具可再点「新建对话」。\n\n"
+                "未开启时模型只能给出手动步骤，无法在磁盘上真正建文件夹。",
+            )
+            return
+        model = self.model_var.get().strip() or DEFAULT_LLM_MODEL
+        if image_urls and not _model_likely_supports_vision(model):
+            ok = messagebox.askyesno(
+                "当前模型可能不支持图片",
+                f"当前模型：{model}\n\n"
+                "硅基流动等网关会对非视觉模型返回错误（例如 20041：The model is not a VLM）。\n"
+                "发图请在下方模型列表中改用名称含 VL 的模型，或在模型框中粘贴你网关支持的多模态模型 ID。\n\n"
+                "仍要尝试发送？",
+                icon=messagebox.WARNING,
+            )
+            if not ok:
+                return
+        self._update_session_title_from_user_text(session, text or "图片消息")
         self.input_box.delete(0, tk.END)
-        self._append("用户", text)
+        self._pending_image_dataurls.clear()
+        self._refresh_attach_hint()
+        display = text
+        if image_urls:
+            display = (text or "（请根据图片回答）") + f"\n（已附加 {len(image_urls)} 张图片）"
+        self._append("用户", display)
         self._set_busy(True)
-        model = self.model_var.get().strip() or "gpt-4o-mini"
-        future = self._submit_async(self._run_turn_async(session, text, model))
+        user_for_agent = (text or "请根据图片内容回答。").strip()
+        parts = self._build_user_content_parts(text, image_urls) if image_urls else None
+        future = self._submit_async(self._run_turn_async(session, user_for_agent, model, user_content_parts=parts))
         future.add_done_callback(lambda f, sid=session.session_id: self._on_turn_done(f, sid))
 
     @staticmethod
@@ -908,9 +1072,36 @@ class DesktopChatApp:
             return True
         name = exc.__class__.__name__.lower()
         txt = str(exc).lower()
-        return "timeout" in name or "connection" in name or "timed out" in txt or "temporarily unavailable" in txt
+        if "timeout" in name or "connection" in name or "timed out" in txt or "temporarily unavailable" in txt:
+            return True
+        # 网关偶发 502/503/504，自动重试一次常能恢复（多为链路或节点抖动，非你填错 key）。
+        for frag in ("502", "503", "504", "connection reset", "eof occurred", "ssl", "broken pipe"):
+            if frag in txt:
+                return True
+        return False
 
-    async def _run_turn_async(self, session: ChatSession, user_text: str, model: str) -> tuple[str, bool]:
+    def _session_agent_missing_optional_tools(self, session: ChatSession) -> bool:
+        """设置里已开 ADB/本机 shell，但当前会话的 Agent 仍是旧注册表时，需要重建。"""
+        agent = session.agent
+        if agent is None or agent.tools is None:
+            return False
+        names = set(agent.tools.get_tool_names())
+        if self.enable_host_shell_var.get() and not {"local_shell", "write_file"} <= names:
+            return True
+        if self.enable_adb_var.get() and not any(n.startswith("adb_") for n in names):
+            return True
+        return False
+
+    async def _run_turn_async(
+        self,
+        session: ChatSession,
+        user_text: str,
+        model: str,
+        *,
+        user_content_parts: Optional[list[dict[str, Any]]] = None,
+    ) -> tuple[str, bool]:
+        if session.agent is not None and self._session_agent_missing_optional_tools(session):
+            session.agent = None
         if session.agent is None:
             session.agent = self._build_agent(model_override=model, session_id=session.session_id)
         else:
@@ -920,7 +1111,13 @@ class DesktopChatApp:
         last_err: Optional[Exception] = None
         for idx in range(attempts):
             try:
-                reply = await asyncio.wait_for(session.agent.run(user_text), timeout=self.turn_timeout_s)
+                if user_content_parts:
+                    reply = await asyncio.wait_for(
+                        session.agent.run(user_text, user_content_parts=user_content_parts),
+                        timeout=self.turn_timeout_s,
+                    )
+                else:
+                    reply = await asyncio.wait_for(session.agent.run(user_text), timeout=self.turn_timeout_s)
                 return reply, retried
             except Exception as exc:
                 last_err = exc
@@ -946,7 +1143,52 @@ class DesktopChatApp:
                 )
             )
         except Exception as exc:
-            self._result_queue.put(("chat_err", sid, str(exc)))
+            err_s = str(exc).strip()
+            if not err_s:
+                err_s = (
+                    f"{exc.__class__.__name__}（无详细文本；常见于到模型网关的网络中断、代理或防火墙拦截。"
+                    "若工具已显示「已完成」仍失败，多半是**下一轮**连大模型 API 失败，可换网络或稍后重试。）"
+                )
+            low = err_s.lower()
+            if any(
+                x in low
+                for x in (
+                    "connection",
+                    "timeout",
+                    "timed out",
+                    "502",
+                    "503",
+                    "504",
+                    "network",
+                    "ssl",
+                    "reset",
+                    "refused",
+                )
+            ) and "【提示】" not in err_s:
+                err_s += (
+                    "\n\n【说明】工具若已成功，说明访问天气等公开接口正常；"
+                    "此处多为访问你配置的模型服务（如硅基）不稳定或路由慢，与「是否选对节点」类似，本质是链路问题，可重试或换时段/网络。"
+                )
+            if "not a vlm" in low or "20041" in err_s:
+                err_s += (
+                    "\n\n【提示】当前模型不支持图片；请在模型下拉框选择名称含 VL 的 Qwen，"
+                    "或网关文档中列出的多模态模型 ID，再重新附加图片发送。"
+                )
+            elif "20037" in err_s or "function call is not supported" in low:
+                err_s += (
+                    "\n\n【提示】硅基上部分 VL 模型不支持 function calling。"
+                    "请更新到最新 SeiClaw：含 tools 的请求会自动改用 `SEICLAW_TOOL_MODEL`（默认 Qwen2.5-72B-Instruct）。"
+                    "若仍报错，请在 .env 将 `SEICLAW_TOOL_MODEL` 设为你账号下可用的**纯文本**模型 ID。"
+                )
+            elif "20012" in err_s or "model does not exist" in low:
+                err_s += (
+                    "\n\n【提示】模型 ID 与当前 BASE_URL / 账号权限不一致。"
+                    "硅基流动请到控制台「模型列表」复制你账号下**仍可用**的完整名称；"
+                    "VL 可先换 `Qwen/Qwen2.5-VL-32B-Instruct` 再试（7B VL 可能已下架或限档）。"
+                    "确认 `OPENAI_BASE_URL` 为 `https://api.siliconflow.cn/v1`（或你实际使用的硅基地址）。"
+                    "勿在硅基上使用控制台模型列表里不存在的模型 ID。"
+                )
+            self._result_queue.put(("chat_err", sid, err_s))
 
     def poll(self) -> None:
         try:
@@ -1009,7 +1251,7 @@ class DesktopChatApp:
     def _open_settings(self) -> None:
         dlg = tk.Toplevel(self.root)
         dlg.title("连接设置")
-        dlg.geometry("760x320")
+        dlg.geometry("760x420")
         dlg.transient(self.root)
         dlg.grab_set()
 
@@ -1044,12 +1286,23 @@ class DesktopChatApp:
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 2))
         ttk.Label(
             frame,
-            text="提示：需本机已安装 adb 并在 PATH；开关保存到 .env 的 SEICLAW_ENABLE_ADB。",
+            text="提示：需本机已安装 adb 并在 PATH；默认开启，可在 .env 写 SEICLAW_ENABLE_ADB=0 关闭。",
             style="Muted.TLabel",
         ).grid(row=4, column=0, columnspan=3, sticky="w")
 
+        ttk.Checkbutton(
+            frame,
+            text="允许本机 shell 命令（高风险：模型可调用 local_shell 执行 cmd 命令，如 mkdir）",
+            variable=self.enable_host_shell_var,
+        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 2))
+        ttk.Label(
+            frame,
+            text="提示：默认开启本机 shell；保存到 .env 写 SEICLAW_ENABLE_HOST_SHELL=0 可关闭。保存后本会话会自动重载工具。",
+            style="Muted.TLabel",
+        ).grid(row=6, column=0, columnspan=3, sticky="w")
+
         actions = ttk.Frame(frame)
-        actions.grid(row=5, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        actions.grid(row=7, column=0, columnspan=3, sticky="e", pady=(12, 0))
         self._make_smooth_button(actions, text="保存到 .env", command=self._save_config, role="secondary", width=10).grid(
             row=0, column=0, padx=(0, 8)
         )
@@ -1064,7 +1317,7 @@ class DesktopChatApp:
     def _test_connection(self) -> None:
         api_key = self.api_key_var.get().strip()
         base_url = self.base_url_var.get().strip()
-        model = self.model_var.get().strip() or "gpt-4o-mini"
+        model = self.model_var.get().strip() or DEFAULT_LLM_MODEL
         if not api_key:
             messagebox.showwarning("缺少 API Key", "请先填写 OPENAI_API_KEY，再测试连接。")
             return

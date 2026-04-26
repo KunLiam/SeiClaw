@@ -4,10 +4,11 @@ import re
 from typing import Any, Dict, List
 
 from agent_framework.core.agent import BaseAgent
+from agent_framework.defaults import DEFAULT_LLM_MODEL
 
 
 class TaskPlanner:
-    def __init__(self, llm_client: Any, *, model: str = "gpt-4o-mini") -> None:
+    def __init__(self, llm_client: Any, *, model: str = DEFAULT_LLM_MODEL) -> None:
         self.llm = llm_client
         self.model = model
 

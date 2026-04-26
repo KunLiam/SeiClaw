@@ -116,7 +116,7 @@ async def main() -> None:
 
     agent = UniversalAssistantAgent(
         llm_client=llm,
-        model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        model=os.environ.get("OPENAI_MODEL", "Qwen/Qwen2.5-72B-Instruct"),
         memory_manager=memory,
         max_iterations=12,
         verbose=bool(args.verbose),

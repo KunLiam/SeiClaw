@@ -20,7 +20,7 @@ from agent_framework.tools.registry import ToolRegistry
 
 async def main() -> None:
     load_dotenv()
-    model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+    model = os.environ.get("OPENAI_MODEL", "Qwen/Qwen2.5-72B-Instruct")
     llm = AsyncOpenAI(
         api_key=os.environ.get("OPENAI_API_KEY"),
         base_url=os.environ.get("OPENAI_BASE_URL") or None,

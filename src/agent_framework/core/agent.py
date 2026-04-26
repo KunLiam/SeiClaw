@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from agent_framework.core.types import AgentState, Message
+from agent_framework.defaults import DEFAULT_LLM_MODEL
 from agent_framework.tools.registry import ToolRegistry
 from agent_framework.utils.logger import get_logger
 
@@ -16,7 +18,7 @@ class BaseAgent:
         self,
         llm_client: Any,
         *,
-        model: str = "gpt-4o-mini",
+        model: str = DEFAULT_LLM_MODEL,
         memory_manager: Any = None,
         tool_registry: Optional[ToolRegistry] = None,
         max_iterations: int = 10,
@@ -57,13 +59,33 @@ class BaseAgent:
             # Do not break core agent flow on UI/logging callback errors.
             return
 
-    async def run(self, user_input: str, *, tool_choice: Optional[str] = None) -> str:
-        """tool_choice: 传入 ``\"none\"`` 时本回合禁止函数调用（适合纯闲聊/常识题）。"""
+    async def run(
+        self,
+        user_input: str,
+        *,
+        tool_choice: Optional[str] = None,
+        user_content_parts: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> str:
+        """tool_choice: 传入 ``\"none\"`` 时本回合禁止函数调用（适合纯闲聊/常识题）。
+
+        user_content_parts: 多模态用户消息（OpenAI Chat Completions 的 content 数组），
+        与纯文本二选一；传入时 `user_input` 仍用于记忆摘要等文本字段。
+        """
         requested_tool_choice: Any = tool_choice
         self._tool_choice = requested_tool_choice
         forced_tool_once = False
         tool_log_once: set[str] = set()
-        self.conversation_history.append(Message(role="user", content=user_input, timestamp=time.time()))
+        parts_list: Optional[List[Dict[str, Any]]] = None
+        if user_content_parts is not None:
+            parts_list = [dict(p) for p in user_content_parts]
+        self.conversation_history.append(
+            Message(
+                role="user",
+                content=user_input,
+                content_parts=parts_list,
+                timestamp=time.time(),
+            )
+        )
         self.state = AgentState.THINKING
 
         for iteration in range(self.max_iterations):
@@ -116,6 +138,8 @@ class BaseAgent:
 
             self.state = AgentState.IDLE
             self.conversation_history.append(Message(role="assistant", content=final_text, timestamp=time.time()))
+            # 硅基等：VL 会话若仍携带历史 image_url，后续轮次可能对 tools 报 20037；助手落盘后去掉像素只留摘要。
+            self._strip_vision_pixels_from_history()
             if self.memory and hasattr(self.memory, "remember"):
                 try:
                     await self.memory.remember(f"Q: {user_input}\nA: {final_text}", importance=0.35)
@@ -139,6 +163,33 @@ class BaseAgent:
             return "wikipedia_search"
         if any(k in q for k in ("冷知识", "random fact", "facts")):
             return "random_fact"
+        # 本机目录：覆盖「在D盘建文件夹」「D盘创建YSQ」等口语变体
+        if any(x in q for x in ("写成txt", "做成txt", "保存成txt", "写入txt")):
+            if "\\" in (query or "") or ":/" in q:
+                return "write_file"
+        if "写入文件" in q and ("\\" in (query or "") or ":/" in q):
+            return "write_file"
+        if "mkdir" in q:
+            return "local_shell"
+        if "盘" in q and ("文件夹" in q or "目录" in q) and any(
+            k in q for k in ("创建", "新建", "建立", "建", "mkdir")
+        ):
+            return "local_shell"
+        if any(
+            k in q
+            for k in (
+                "创建文件夹",
+                "新建文件夹",
+                "创建目录",
+                "建立文件夹",
+                "本机",
+                "本地d盘",
+                "本地e盘",
+                "本地c盘",
+            )
+        ):
+            if "盘" in q or "mkdir" in q or "目录" in q or "文件夹" in q:
+                return "local_shell"
         return None
 
     async def _retrieve_context(self, query: str) -> str:
@@ -171,9 +222,56 @@ class BaseAgent:
 - 仅当需要**准确引用知识库政策/材料**、**办事步骤**、**建工单**、**转人工**时，再调用对应工具；调用后根据工具返回组织答案。
 - 若工具结果为空或不适用，如实说明，不要编造。"""
 
+    @staticmethod
+    def _messages_include_live_user_images(messages: List[Dict[str, Any]]) -> bool:
+        """OpenAI 请求里若仍含 image_url，硅基等 VL 网关常与 tools 二选一，需省略 tools。"""
+        for m in messages:
+            if m.get("role") != "user":
+                continue
+            c = m.get("content")
+            if isinstance(c, list) and any(
+                isinstance(p, dict) and p.get("type") == "image_url" for p in c
+            ):
+                return True
+        return False
+
+    def _strip_vision_pixels_from_history(self) -> None:
+        """将已结束轮次中的用户图片从内存 transcript 转为纯文本，便于下一问正常 function calling。"""
+        new_hist: List[Message] = []
+        for m in self.conversation_history:
+            if m.role != "user" or not m.content_parts:
+                new_hist.append(m)
+                continue
+            if not any(isinstance(p, dict) and p.get("type") == "image_url" for p in m.content_parts):
+                new_hist.append(m)
+                continue
+            new_hist.append(
+                Message(
+                    role="user",
+                    content=self._user_message_image_placeholder(m),
+                    content_parts=None,
+                    tool_calls=m.tool_calls,
+                    tool_call_id=m.tool_call_id,
+                    name=m.name,
+                    timestamp=m.timestamp,
+                    metadata=dict(m.metadata),
+                )
+            )
+        self.conversation_history = new_hist
+
+    @staticmethod
+    def _user_message_image_placeholder(m: Message) -> str:
+        parts = m.content_parts or []
+        texts = [str(p.get("text", "")).strip() for p in parts if isinstance(p, dict) and p.get("type") == "text"]
+        n_img = sum(1 for p in parts if isinstance(p, dict) and p.get("type") == "image_url")
+        body = "\n".join(t for t in texts if t) or (m.content or "").strip() or "（用户发送了图片）"
+        return body + f"\n[本条曾含 {n_img} 张图片；像素已省略以便本对话继续使用工具]"
+
     def _history_to_openai(self, system_prompt: str) -> List[Dict[str, Any]]:
         msgs: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-        for m in self.conversation_history:
+        hist = self.conversation_history
+        n = len(hist)
+        for i, m in enumerate(hist):
             if m.role == "tool":
                 msgs.append(
                     {
@@ -186,8 +284,43 @@ class BaseAgent:
             if m.tool_calls:
                 msgs.append({"role": "assistant", "content": m.content or None, "tool_calls": m.tool_calls})
                 continue
+            if m.role == "user" and m.content_parts:
+                has_img = any(
+                    isinstance(p, dict) and p.get("type") == "image_url" for p in m.content_parts
+                )
+                has_following = i + 1 < n
+                if has_img and has_following:
+                    msgs.append({"role": "user", "content": self._user_message_image_placeholder(m)})
+                else:
+                    msgs.append({"role": "user", "content": m.content_parts})
+                continue
             msgs.append({"role": m.role, "content": m.content})
         return msgs
+
+    @staticmethod
+    def _openai_base_url_lower() -> str:
+        return (os.environ.get("OPENAI_BASE_URL") or os.environ.get("SILICONFLOW_BASE_URL") or "").strip().lower()
+
+    @staticmethod
+    def _is_siliconflow_like_gateway() -> bool:
+        return "siliconflow" in BaseAgent._openai_base_url_lower()
+
+    @staticmethod
+    def _model_tag_suggests_vlm(model: str) -> bool:
+        m = (model or "").lower()
+        if "-vl-" in m or "/vl" in m or "vl-" in m:
+            return True
+        return "vision" in m and ("qwen" in m or "glm" in m)
+
+    @staticmethod
+    def _tool_routing_model(user_selected_model: str) -> str:
+        """硅基上部分 Qwen-VL 在带 tools 时固定报 20037；工具轮改用支持 FC 的文本模型。"""
+        if not BaseAgent._is_siliconflow_like_gateway():
+            return user_selected_model
+        if not BaseAgent._model_tag_suggests_vlm(user_selected_model):
+            return user_selected_model
+        alt = (os.environ.get("SEICLAW_TOOL_MODEL") or "Qwen/Qwen2.5-72B-Instruct").strip()
+        return alt or user_selected_model
 
     async def _llm_inference(self, system_prompt: str) -> Any:
         messages = self._history_to_openai(system_prompt)
@@ -198,9 +331,17 @@ class BaseAgent:
             "timeout": self.llm_timeout_s,
             "max_tokens": self.max_output_tokens,
         }
-        if self.tools and self.tools.get_tool_schemas() and self._tool_choice != "none":
+        # 仅当本请求 messages 里仍有 image_url 时省略 tools（硅基 VL 常见 20037）；历史图片已压成纯文本后可恢复 tools。
+        allow_tools = self._tool_choice != "none" and not self._messages_include_live_user_images(messages)
+        if self.tools and self.tools.get_tool_schemas() and allow_tools:
             kwargs["tools"] = self.tools.get_tool_schemas()
             kwargs["tool_choice"] = self._tool_choice or "auto"
+            routed = self._tool_routing_model(self.model)
+            if routed != self.model:
+                kwargs["model"] = routed
+                self._agent_log(
+                    f"本请求含 tools，硅基 VL 模型改为使用 {routed}（对话模型仍为 {self.model}，可通过 SEICLAW_TOOL_MODEL 覆盖）"
+                )
 
         response = await self.llm.chat.completions.create(**kwargs)
         return response.choices[0].message

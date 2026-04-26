@@ -15,6 +15,16 @@ import httpx
 from agent_framework.tools.base import Tool
 from agent_framework.tools.decorators import tool
 
+# 维基媒体 API 政策：必须提供可识别的 User-Agent，否则常见 403。
+# https://meta.wikimedia.org/wiki/User-Agent_policy
+_WIKIMEDIA_UA = (
+    "SeiClaw/0.1 (https://github.com/KunLiam/SeiClaw; "
+    "open-source agent framework; Wikipedia opensearch tool)"
+)
+
+# Frankfurter 已将 api.frankfurter.app 301 至 api.frankfurter.dev/v1（见官方公告）。
+_FRANKFURTER_LATEST_URL = "https://api.frankfurter.dev/v1/latest"
+
 
 async def _get_json(client: httpx.AsyncClient, url: str, *, params: dict[str, Any] | None = None) -> Any:
     r = await client.get(url, params=params, timeout=15.0)
@@ -112,19 +122,46 @@ async def wikipedia_search(query: str, limit: int = 5) -> str:
     if not q:
         return "请提供要搜索的关键词。"
     lim = max(1, min(int(limit or 5), 10))
-    async with httpx.AsyncClient() as client:
-        data = await _get_json(
-            client,
-            "https://zh.wikipedia.org/w/api.php",
-            params={
-                "action": "opensearch",
-                "search": q,
-                "limit": lim,
-                "namespace": "0",
-                "format": "json",
-                "utf8": 1,
-            },
-        )
+    wiki_headers = {
+        "User-Agent": _WIKIMEDIA_UA,
+        "Api-User-Agent": _WIKIMEDIA_UA,
+        "Accept": "application/json",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    params = {
+        "action": "opensearch",
+        "search": q,
+        "limit": lim,
+        "namespace": "0",
+        "format": "json",
+        "utf8": 1,
+    }
+    data: Any = None
+    lang_note = ""
+    try:
+        async with httpx.AsyncClient(headers=wiki_headers, follow_redirects=True, timeout=20.0) as client:
+            for base in ("https://zh.wikipedia.org/w/api.php", "https://en.wikipedia.org/w/api.php"):
+                try:
+                    data = await _get_json(client, base, params=params)
+                    if "en.wikipedia.org" in base:
+                        lang_note = "（中文站不可用，以下为英文维基）"
+                    break
+                except httpx.HTTPStatusError as exc:
+                    if exc.response is not None and exc.response.status_code == 403 and base.startswith("https://zh."):
+                        continue
+                    raise
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code if exc.response is not None else 0
+        if code == 403:
+            return (
+                "维基百科 API 返回 403。常见原因：所在网络屏蔽维基、或请求未带合规 User-Agent。"
+                "本工具已声明 User-Agent；若仍失败多为地区/运营商限制，可换网络或稍后再试。"
+            )
+        return f"维基百科请求失败（HTTP {code}），请稍后重试。"
+    except httpx.HTTPError as exc:
+        return f"维基百科暂时不可用（{exc.__class__.__name__}），请稍后重试。"
+    if data is None:
+        return "维基百科（中/英）均无法访问，请检查网络或稍后重试。"
     if not isinstance(data, list) or len(data) < 4:
         return "维基接口返回格式异常。"
     titles: List[str] = data[1] or []
@@ -132,7 +169,7 @@ async def wikipedia_search(query: str, limit: int = 5) -> str:
     urls: List[str] = data[3] or []
     if not titles:
         return f"中文维基未找到与「{q}」直接匹配的条目，可换个关键词。"
-    lines = [f"维基百科（中文）与「{q}」相关的结果："]
+    lines = [f"维基百科与「{q}」相关的结果{lang_note}："]
     for i, title in enumerate(titles):
         d = descs[i] if i < len(descs) else ""
         u = urls[i] if i < len(urls) else ""
@@ -148,10 +185,10 @@ async def wikipedia_search(query: str, limit: int = 5) -> str:
 async def exchange_rate(from_currency: str, to_currency: str = "CNY") -> str:
     base = (from_currency or "USD").strip().upper()
     target = (to_currency or "CNY").strip().upper()
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(follow_redirects=True, timeout=20.0) as client:
         j = await _get_json(
             client,
-            "https://api.frankfurter.app/latest",
+            _FRANKFURTER_LATEST_URL,
             params={"from": base, "to": target},
         )
     rates = j.get("rates") or {}

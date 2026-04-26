@@ -5,6 +5,10 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 
+# OpenAI Chat Completions multimodal user message blocks, e.g. text + image_url.
+ContentPart = Dict[str, Any]
+
+
 class AgentState(str, Enum):
     IDLE = "idle"
     THINKING = "thinking"
@@ -22,6 +26,8 @@ class Message:
     name: Optional[str] = None
     timestamp: Optional[float] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # When set (typically role=user), Chat Completions `messages[].content` is this list instead of `content` string.
+    content_parts: Optional[List[ContentPart]] = None
 
     def to_record(self) -> Dict[str, Any]:
         return {
@@ -32,6 +38,7 @@ class Message:
             "name": self.name,
             "timestamp": self.timestamp,
             "metadata": self.metadata,
+            "content_parts": self.content_parts,
         }
 
     @staticmethod
@@ -44,4 +51,5 @@ class Message:
             name=data.get("name"),
             timestamp=data.get("timestamp"),
             metadata=dict(data.get("metadata") or {}),
+            content_parts=data.get("content_parts"),
         )

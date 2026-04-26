@@ -17,6 +17,13 @@ def test_message_roundtrip() -> None:
     assert m2.metadata == m.metadata
 
 
+def test_message_multimodal_roundtrip() -> None:
+    parts = [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}}]
+    m = Message(role="user", content="hi", content_parts=parts)
+    m2 = Message.from_record(m.to_record())
+    assert m2.content_parts == parts
+
+
 def test_session_store_roundtrip(tmp_path: Path) -> None:
     store = SessionStore(root=tmp_path)
     hist = [

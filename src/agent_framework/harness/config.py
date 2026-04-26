@@ -7,9 +7,11 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from agent_framework.defaults import DEFAULT_LLM_MODEL
+
 
 class LLMConfig(BaseModel):
-    model: str = Field(default_factory=lambda: os.environ.get("OPENAI_MODEL", "gpt-4o-mini"))
+    model: str = Field(default_factory=lambda: os.environ.get("OPENAI_MODEL", DEFAULT_LLM_MODEL))
     api_key_env: str = "OPENAI_API_KEY"
     base_url_env: str = "OPENAI_BASE_URL"
 
