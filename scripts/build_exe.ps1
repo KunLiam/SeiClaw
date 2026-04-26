@@ -1,6 +1,8 @@
 Param(
     [switch]$Clean,
-    [switch]$Release
+    [switch]$Release,
+    # Single SeiClaw.exe only (no _internal folder). Same total size roughly; slower cold start (extracts to TEMP).
+    [switch]$OneFile
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +74,10 @@ if ($Clean) {
     $pyiArgs = @("--clean") + $pyiArgs
 }
 
+if ($OneFile) {
+    $pyiArgs = @("--onefile") + $pyiArgs
+}
+
 if ($Release) {
     # Release mode keeps broad collection for maximum runtime compatibility.
     $pyiArgs = @("--collect-all", "openai") + $pyiArgs
@@ -80,11 +86,19 @@ if ($Release) {
 python -m PyInstaller @pyiArgs
 
 Write-Host ""
-Write-Host "Build complete: $repoRoot\dist\SeiClaw.exe"
-Write-Host "Put .env next to the exe, or set OPENAI_API_KEY in system environment variables."
+if ($OneFile) {
+    Write-Host "Build complete (one-file): $repoRoot\dist\SeiClaw.exe"
+    Write-Host "Distribute only this exe; put .env beside it or set OPENAI_API_KEY in the system environment."
+} else {
+    Write-Host "Build complete (one-dir): $repoRoot\dist\SeiClaw\SeiClaw.exe + _internal\"
+    Write-Host "Distribute the whole SeiClaw folder. Put .env next to the exe, or set OPENAI_API_KEY in the system environment."
+}
 if ($Release) {
     Write-Host "Build mode: release (clean + pip upgrade)."
 } else {
     Write-Host "Build mode: fast (default, minimal scan). Use -Release for clean production build."
+}
+if ($OneFile) {
+    Write-Host "Packaging: onefile (-OneFile). Without -OneFile, PyInstaller uses onedir (exe + _internal)."
 }
 

@@ -142,7 +142,7 @@ seiclaw-gui
 .\scripts\build_exe.ps1
 ```
 
-打包完成后可执行文件在：`dist\SeiClaw.exe`。
+打包完成后（默认 **目录模式**）：整个文件夹 `dist\SeiClaw\`（内含 `SeiClaw.exe` 与 `_internal\`），需整夹分发。若只要一个文件，见下文「打包 EXE」中的 `-OneFile`。
 
 **CLI：**
 
@@ -203,14 +203,20 @@ python -m agent_framework.gui.app
 
 # 发布模式（慢一些：clean + 升级 pip）
 .\scripts\build_exe.ps1 -Release
+
+# 单文件 exe（无 _internal 文件夹；只发一个 SeiClaw.exe，但文件体积与「目录模式」相近，冷启动会慢一些）
+.\scripts\build_exe.ps1 -OneFile
+.\scripts\build_exe.ps1 -Release -OneFile
 ```
 
 说明：
 
 - 快速模式会跳过重复安装，并排除常见重依赖（如 jupyter/pandas/scipy 等）以缩短打包时间。
 - 发布模式会执行 clean 并使用更完整的依赖收集策略（兼容性优先，速度更慢）。
+- **目录模式（默认）**：产物为 `dist\SeiClaw\SeiClaw.exe` + `dist\SeiClaw\_internal\`，需整夹复制给别人。
+- **单文件模式（`-OneFile`）**：产物为 `dist\SeiClaw.exe` 一个文件；依赖仍全部打在里面，**总体积不会明显变小**，只是分发时不用带 `_internal` 文件夹。
 
-产物位置：`dist\SeiClaw.exe`
+产物位置：`dist\SeiClaw\`（默认）或 `dist\SeiClaw.exe`（`-OneFile`）
 
 使用注意：
 
