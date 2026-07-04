@@ -18,7 +18,7 @@ from agent_framework.tools.decorators import tool
 # 维基媒体 API 政策：必须提供可识别的 User-Agent，否则常见 403。
 # https://meta.wikimedia.org/wiki/User-Agent_policy
 _WIKIMEDIA_UA = (
-    "SeiClaw/0.1 (https://github.com/KunLiam/SeiClaw; "
+    "KunClaw/0.1 (https://github.com/KunLiam/KunClaw; "
     "open-source agent framework; Wikipedia opensearch tool)"
 )
 

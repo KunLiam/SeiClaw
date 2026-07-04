@@ -19,9 +19,9 @@ def test_infer_write_file_txt_path() -> None:
 
 def test_tool_routing_model_siliconflow_vl(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.siliconflow.cn/v1")
-    monkeypatch.delenv("SEICLAW_TOOL_MODEL", raising=False)
+    monkeypatch.delenv("KUNCLAW_TOOL_MODEL", raising=False)
     assert BaseAgent._tool_routing_model("Qwen/Qwen2.5-VL-32B-Instruct") == "Qwen/Qwen2.5-72B-Instruct"
-    monkeypatch.setenv("SEICLAW_TOOL_MODEL", "Qwen/Qwen3-8B")
+    monkeypatch.setenv("KUNCLAW_TOOL_MODEL", "Qwen/Qwen3-8B")
     assert BaseAgent._tool_routing_model("Qwen/Qwen2.5-VL-32B-Instruct") == "Qwen/Qwen3-8B"
 
 

@@ -319,7 +319,7 @@ class BaseAgent:
             return user_selected_model
         if not BaseAgent._model_tag_suggests_vlm(user_selected_model):
             return user_selected_model
-        alt = (os.environ.get("SEICLAW_TOOL_MODEL") or "Qwen/Qwen2.5-72B-Instruct").strip()
+        alt = (os.environ.get("KUNCLAW_TOOL_MODEL") or "Qwen/Qwen2.5-72B-Instruct").strip()
         return alt or user_selected_model
 
     async def _llm_inference(self, system_prompt: str) -> Any:
@@ -340,7 +340,7 @@ class BaseAgent:
             if routed != self.model:
                 kwargs["model"] = routed
                 self._agent_log(
-                    f"本请求含 tools，硅基 VL 模型改为使用 {routed}（对话模型仍为 {self.model}，可通过 SEICLAW_TOOL_MODEL 覆盖）"
+                    f"本请求含 tools，硅基 VL 模型改为使用 {routed}（对话模型仍为 {self.model}，可通过 KUNCLAW_TOOL_MODEL 覆盖）"
                 )
 
         response = await self.llm.chat.completions.create(**kwargs)

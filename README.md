@@ -1,13 +1,13 @@
-# SeiClaw
+# KunClaw
 
 面向生产的 Agent 框架：**LLM + 记忆 + 工具（多轮 Function Calling）+ 规划器 + 可选 ReAct**，并带 **CLI（会话、配置、健康检查）**。
 
-PyPI / 安装名：`seiclaw`。源码与导入使用的 Python 包目录为 `src/agent_framework/`（导入示例见下文）。
+PyPI / 安装名：`kunclaw`。源码与导入使用的 Python 包目录为 `src/agent_framework/`（导入示例见下文）。
 
 ## 项目结构
 
 ```text
-SeiClaw/
+KunClaw/
 ├── pyproject.toml          # 包元数据、依赖、入口 agentfw
 ├── requirements.txt
 ├── .env.example            # 环境变量模板
@@ -16,7 +16,7 @@ SeiClaw/
 ├── examples/
 │   └── customer_service.py     # 通用智能体演示（默认多轮）
 ├── scripts/
-│   ├── seiclaw_gui_launcher.py # Windows GUI 启动入口（给 PyInstaller 用）
+│   ├── kunclaw_gui_launcher.py # Windows GUI 启动入口（给 PyInstaller 用）
 │   └── build_exe.ps1           # 一键打包 exe
 ├── tests/
 └── src/
@@ -87,7 +87,7 @@ OPENAI_BASE_URL=https://api.siliconflow.cn/v1
 OPENAI_MODEL=Qwen/Qwen2.5-VL-32B-Instruct
 
 # 可选：硅基上 VL 发工具请求时用哪个「纯文本」模型（默认 Qwen/Qwen2.5-72B-Instruct）
-# SEICLAW_TOOL_MODEL=Qwen/Qwen3-14B
+# KUNCLAW_TOOL_MODEL=Qwen/Qwen3-14B
 ```
 
 变量说明：
@@ -96,7 +96,7 @@ OPENAI_MODEL=Qwen/Qwen2.5-VL-32B-Instruct
 - `SILICONFLOW_API_KEY`：硅基流动 Key（和上面二选一）
 - `OPENAI_BASE_URL`：使用兼容网关时填写（如硅基）
 - `OPENAI_MODEL`：模型 ID；使用兼容网关时**必须与平台控制台一致**。硅基若报 **20012 模型不存在**：核对 BASE_URL、余额/权限，并换控制台里仍上架的 ID（如先试 `Qwen/Qwen2.5-VL-32B-Instruct`）。使用 OpenAI 官方时请在 `.env` 自行填写 `gpt-4o-mini` 等 ID。
-- `SEICLAW_TOOL_MODEL`：可选；硅基 + VL 对话模型下，**仅**在调用 `write_file` / `local_shell` 等 tools 时使用的文本模型 ID（避免 20037）。不设时默认 `Qwen/Qwen2.5-72B-Instruct`。
+- `KUNCLAW_TOOL_MODEL`：可选；硅基 + VL 对话模型下，**仅**在调用 `write_file` / `local_shell` 等 tools 时使用的文本模型 ID（避免 20037）。不设时默认 `Qwen/Qwen2.5-72B-Instruct`。
 - `REDIS_URL`：仅在你使用 Redis 短期记忆时需要
 
 读取行为：
@@ -138,7 +138,7 @@ python examples/customer_service.py
 1) **桌面 GUI（开发环境直接启动）**
 
 ```bash
-seiclaw-gui
+kunclaw-gui
 ```
 
 1) **打包 Windows EXE（默认快速模式）**
@@ -147,7 +147,7 @@ seiclaw-gui
 .\scripts\build_exe.ps1
 ```
 
-打包完成后（默认 **目录模式**）：整个文件夹 `dist\SeiClaw\`（内含 `SeiClaw.exe` 与 `_internal\`），需整夹分发。若只要一个文件，见下文「打包 EXE」中的 `-OneFile`。
+打包完成后（默认 **目录模式**）：整个文件夹 `dist\KunClaw\`（内含 `KunClaw.exe` 与 `_internal\`），需整夹分发。若只要一个文件，见下文「打包 EXE」中的 `-OneFile`。
 
 **CLI：**
 
@@ -174,9 +174,9 @@ python examples/customer_service.py -v
 
 ```bash
 pip install -e .
-seiclaw-gui
+kunclaw-gui
 # 或（不安装也能直接启动）
-python scripts/seiclaw_gui_launcher.py
+python scripts/kunclaw_gui_launcher.py
 # 或（已安装后）
 python -m agent_framework.gui.app
 ```
@@ -193,10 +193,10 @@ python -m agent_framework.gui.app
 - 顶栏提供连接健康指示灯（绿/黄/红）；网络波动时会自动重试 1 次再报错。
 - 工具调用支持可视化日志（如“正在调用工具：get_weather ...”“工具已完成：get_weather”）。
 - 可以在「设置」弹窗里填写 `OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL`，点击「保存到 .env」后再点「重载配置」即可，无需手改文件。
-- **ADB**：默认已启用（本机需安装 `adb` 并在 PATH）；不需要时在设置中取消勾选并保存，或设 `SEICLAW_ENABLE_ADB=0`。
+- **ADB**：默认已启用（本机需安装 `adb` 并在 PATH）；不需要时在设置中取消勾选并保存，或设 `KUNCLAW_ENABLE_ADB=0`。
 - **图片识别**：输入框旁点「图片」可选最多 4 张图（单张建议 ≤5MB），与文字一起发送；需选用**支持视觉（VLM）**的模型 ID（硅基流动请到控制台复制**完整模型名**）。**仅在本轮请求仍携带图片像素时**不向 API 附带 `tools`（避免硅基等 20037）；助手每轮回复后会把**已结束的用户发图**从内存里改成纯文字摘要，便于接着用 **`write_file` / `local_shell`** 等工具（例如先发图再让模型把说明写入 `D:\\YSQ\\lk\\note.txt`）。
-- **硅基 + VL + 工具**：硅基上部分 Qwen-VL 在**任意**带 `tools` 的请求里会报 **20037**。框架在检测到硅基网关且当前对话模型为 VL 时，**仅在发起含 tools 的补全**时自动改用 `SEICLAW_TOOL_MODEL`（默认 `Qwen/Qwen2.5-72B-Instruct`）；看图、纯聊天仍用你在界面选的 VL 模型。若默认工具模型在你账号不可用，请在 `.env` 设置可用的文本模型 ID，例如：`SEICLAW_TOOL_MODEL=Qwen/Qwen3-14B`。
-- **本机命令**：默认已启用 `local_shell`（可在设置中关闭并保存到 `.env`）。模型可在用户要求下执行 `cmd` 命令（如 `mkdir D:\\YSQ`）；具有较高安全风险，生产环境若不需要请设为 `SEICLAW_ENABLE_HOST_SHELL=0`。
+- **硅基 + VL + 工具**：硅基上部分 Qwen-VL 在**任意**带 `tools` 的请求里会报 **20037**。框架在检测到硅基网关且当前对话模型为 VL 时，**仅在发起含 tools 的补全**时自动改用 `KUNCLAW_TOOL_MODEL`（默认 `Qwen/Qwen2.5-72B-Instruct`）；看图、纯聊天仍用你在界面选的 VL 模型。若默认工具模型在你账号不可用，请在 `.env` 设置可用的文本模型 ID，例如：`KUNCLAW_TOOL_MODEL=Qwen/Qwen3-14B`。
+- **本机命令**：默认已启用 `local_shell`（可在设置中关闭并保存到 `.env`）。模型可在用户要求下执行 `cmd` 命令（如 `mkdir D:\\YSQ`）；具有较高安全风险，生产环境若不需要请设为 `KUNCLAW_ENABLE_HOST_SHELL=0`。
 - `OPENAI_API_KEY` 支持「显示/隐藏」切换，避免误输；并可点击「测试连接」即时验证 key + base_url + model 是否可用。
 - 如果缺少 API Key，窗口不会退出；补全后点「重载配置」即可继续使用。
 - 终端偶尔出现 `libpng warning: tRNS: invalid with alpha channel`，通常是 Tk 图形库输出的图片警告，不影响聊天与打包 exe。
@@ -212,7 +212,7 @@ python -m agent_framework.gui.app
 # 发布模式（慢一些：clean + 升级 pip）
 .\scripts\build_exe.ps1 -Release
 
-# 单文件 exe（无 _internal 文件夹；只发一个 SeiClaw.exe，但文件体积与「目录模式」相近，冷启动会慢一些）
+# 单文件 exe（无 _internal 文件夹；只发一个 KunClaw.exe，但文件体积与「目录模式」相近，冷启动会慢一些）
 .\scripts\build_exe.ps1 -OneFile
 .\scripts\build_exe.ps1 -Release -OneFile
 ```
@@ -221,18 +221,18 @@ python -m agent_framework.gui.app
 
 - 快速模式会跳过重复安装，并排除常见重依赖（如 jupyter/pandas/scipy 等）以缩短打包时间。
 - 发布模式会执行 clean 并使用更完整的依赖收集策略（兼容性优先，速度更慢）。
-- **目录模式（默认）**：产物为 `dist\SeiClaw\SeiClaw.exe` + `dist\SeiClaw\_internal\`，需整夹复制给别人。
-- **单文件模式（`-OneFile`）**：产物为 `dist\SeiClaw.exe` 一个文件；依赖仍全部打在里面，**总体积不会明显变小**，只是分发时不用带 `_internal` 文件夹。
+- **目录模式（默认）**：产物为 `dist\KunClaw\KunClaw.exe` + `dist\KunClaw\_internal\`，需整夹复制给别人。
+- **单文件模式（`-OneFile`）**：产物为 `dist\KunClaw.exe` 一个文件；依赖仍全部打在里面，**总体积不会明显变小**，只是分发时不用带 `_internal` 文件夹。
 
-产物位置：`dist\SeiClaw\`（默认）或 `dist\SeiClaw.exe`（`-OneFile`）
+产物位置：`dist\KunClaw\`（默认）或 `dist\KunClaw.exe`（`-OneFile`）
 
 使用注意：
 
-- 把 `.env` 放在 `SeiClaw.exe` 同目录（最简单）
+- 把 `.env` 放在 `KunClaw.exe` 同目录（最简单）
 - 或提前在系统环境变量里设置 `OPENAI_API_KEY`
 - 若使用兼容网关（如硅基流动），还要设置 `OPENAI_BASE_URL` 与 `OPENAI_MODEL`
-- **ADB / 本机 shell**：默认**开启**（无需写 .env）。若需关闭，在设置中取消勾选并保存，或设置 `SEICLAW_ENABLE_ADB=0`、`SEICLAW_ENABLE_HOST_SHELL=0`
-- 若模型回答经常被截断，可在 `.env` 调高 `SEICLAW_MAX_OUTPUT_TOKENS`（默认 `1400`）
+- **ADB / 本机 shell**：默认**开启**（无需写 .env）。若需关闭，在设置中取消勾选并保存，或设置 `KUNCLAW_ENABLE_ADB=0`、`KUNCLAW_ENABLE_HOST_SHELL=0`
+- 若模型回答经常被截断，可在 `.env` 调高 `KUNCLAW_MAX_OUTPUT_TOKENS`（默认 `1400`）
 
 **最小代码（直接使用框架 API）：**
 

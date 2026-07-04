@@ -1,2 +1,2 @@
-"""Desktop GUI entrypoints for SeiClaw."""
+"""Desktop GUI entrypoints for KunClaw."""
 

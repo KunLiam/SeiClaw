@@ -5,19 +5,19 @@ import shlex
 import subprocess
 from typing import List
 
-from agent_framework.harness.env_flags import seiclaw_feature_enabled
+from agent_framework.harness.env_flags import kunclaw_feature_enabled
 from agent_framework.tools.base import Tool
 from agent_framework.tools.decorators import tool
 
 
 def _is_adb_enabled() -> bool:
-    return seiclaw_feature_enabled("SEICLAW_ENABLE_ADB", default=True)
+    return kunclaw_feature_enabled("KUNCLAW_ENABLE_ADB", default=True)
 
 
 def _guard_adb_enabled() -> str | None:
     if _is_adb_enabled():
         return None
-    return "ADB 工具已关闭（SEICLAW_ENABLE_ADB=0）。在设置中勾选并保存可重新开启。"
+    return "ADB 工具已关闭（KUNCLAW_ENABLE_ADB=0）。在设置中勾选并保存可重新开启。"
 
 
 def _run_adb(args: list[str], timeout_s: int = 20) -> str:

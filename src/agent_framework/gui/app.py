@@ -20,7 +20,7 @@ from openai import APIConnectionError, APITimeoutError
 from agent_framework.core.agent import BaseAgent
 from agent_framework.defaults import DEFAULT_LLM_MODEL
 from agent_framework.harness.config import LLMConfig
-from agent_framework.harness.env_flags import seiclaw_feature_enabled
+from agent_framework.harness.env_flags import kunclaw_feature_enabled
 from agent_framework.harness.secrets import resolve_api_key, resolve_base_url
 from agent_framework.memory.hybrid import HybridMemory
 from agent_framework.memory.long_term import InMemoryLongTermMemory
@@ -149,7 +149,7 @@ class ChatSession:
 class DesktopChatApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("SeiClaw")
+        self.root.title("KunClaw")
         self.root.geometry("1180x760")
         self.root.configure(bg="#f6f7fb")
 
@@ -170,10 +170,10 @@ class DesktopChatApp:
         self.status_var = tk.StringVar(value="就绪")
         self.health_var = tk.StringVar(value="连接健康")
         self.palette: dict[str, str] = {}
-        self.turn_timeout_s = float(os.environ.get("SEICLAW_TURN_TIMEOUT_S", "90"))
-        self.llm_timeout_s = float(os.environ.get("SEICLAW_LLM_TIMEOUT_S", "45"))
-        self.max_output_tokens = int(os.environ.get("SEICLAW_MAX_OUTPUT_TOKENS", "1400"))
-        self.max_auto_retry = int(os.environ.get("SEICLAW_RETRY_COUNT", "1"))
+        self.turn_timeout_s = float(os.environ.get("KUNCLAW_TURN_TIMEOUT_S", "90"))
+        self.llm_timeout_s = float(os.environ.get("KUNCLAW_LLM_TIMEOUT_S", "45"))
+        self.max_output_tokens = int(os.environ.get("KUNCLAW_MAX_OUTPUT_TOKENS", "1400"))
+        self.max_auto_retry = int(os.environ.get("KUNCLAW_RETRY_COUNT", "1"))
         self._health_state = "yellow"
         self._styled_buttons: list[tuple[tk.Button, str]] = []
 
@@ -191,7 +191,7 @@ class DesktopChatApp:
         self.root.bind_all("<Button-5>", self._on_global_mousewheel, add="+")
         self._pending_image_dataurls: list[str] = []
         self._new_chat()
-        self._append("助手", "欢迎使用 SeiClaw。你可以在左侧创建/切换对话。", persist=False)
+        self._append("助手", "欢迎使用 KunClaw。你可以在左侧创建/切换对话。", persist=False)
         if not self._has_config():
             self._append("助手", "尚未配置 API Key，点击左侧「设置」完成配置。", persist=False)
         self._sync_controls_state()
@@ -333,7 +333,7 @@ class DesktopChatApp:
         sidebar.grid_propagate(False)
         sidebar.rowconfigure(2, weight=1)
 
-        ttk.Label(sidebar, text="SeiClaw", style="SidebarHeader.TLabel").grid(row=0, column=0, sticky="w", padx=14, pady=(14, 6))
+        ttk.Label(sidebar, text="KunClaw", style="SidebarHeader.TLabel").grid(row=0, column=0, sticky="w", padx=14, pady=(14, 6))
 
         side_actions = ttk.Frame(sidebar, style="Sidebar.TFrame")
         side_actions.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 8))
@@ -539,11 +539,11 @@ class DesktopChatApp:
         self.api_key_var.set(os.environ.get("OPENAI_API_KEY") or os.environ.get("SILICONFLOW_API_KEY") or "")
         self.base_url_var.set(os.environ.get("OPENAI_BASE_URL") or os.environ.get("SILICONFLOW_BASE_URL") or "")
         self.model_var.set(os.environ.get("OPENAI_MODEL", DEFAULT_LLM_MODEL))
-        adb_on = seiclaw_feature_enabled("SEICLAW_ENABLE_ADB", default=True)
-        shell_on = seiclaw_feature_enabled("SEICLAW_ENABLE_HOST_SHELL", default=True)
+        adb_on = kunclaw_feature_enabled("KUNCLAW_ENABLE_ADB", default=True)
+        shell_on = kunclaw_feature_enabled("KUNCLAW_ENABLE_HOST_SHELL", default=True)
         self.enable_adb_var.set(adb_on)
         self.enable_host_shell_var.set(shell_on)
-        for key, on in (("SEICLAW_ENABLE_ADB", adb_on), ("SEICLAW_ENABLE_HOST_SHELL", shell_on)):
+        for key, on in (("KUNCLAW_ENABLE_ADB", adb_on), ("KUNCLAW_ENABLE_HOST_SHELL", shell_on)):
             cur = os.environ.get(key)
             if cur is None or str(cur).strip() == "":
                 os.environ[key] = "1" if on else "0"
@@ -565,16 +565,16 @@ class DesktopChatApp:
             "OPENAI_API_KEY=" + api_key,
             "OPENAI_BASE_URL=" + base_url,
             "OPENAI_MODEL=" + (model or DEFAULT_LLM_MODEL),
-            "SEICLAW_ENABLE_ADB=" + ("1" if self.enable_adb_var.get() else "0"),
-            "SEICLAW_ENABLE_HOST_SHELL=" + ("1" if self.enable_host_shell_var.get() else "0"),
+            "KUNCLAW_ENABLE_ADB=" + ("1" if self.enable_adb_var.get() else "0"),
+            "KUNCLAW_ENABLE_HOST_SHELL=" + ("1" if self.enable_host_shell_var.get() else "0"),
         ]
         env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         os.environ["OPENAI_API_KEY"] = api_key
         os.environ["OPENAI_BASE_URL"] = base_url
         os.environ["OPENAI_MODEL"] = model or DEFAULT_LLM_MODEL
-        os.environ["SEICLAW_ENABLE_ADB"] = "1" if self.enable_adb_var.get() else "0"
-        os.environ["SEICLAW_ENABLE_HOST_SHELL"] = "1" if self.enable_host_shell_var.get() else "0"
+        os.environ["KUNCLAW_ENABLE_ADB"] = "1" if self.enable_adb_var.get() else "0"
+        os.environ["KUNCLAW_ENABLE_HOST_SHELL"] = "1" if self.enable_host_shell_var.get() else "0"
 
         self._append("助手", f"配置已保存到：{env_path}", persist=False)
         messagebox.showinfo("保存成功", f"已保存到：{env_path}\n请点击设置里的「重载配置」生效。")
@@ -647,7 +647,7 @@ class DesktopChatApp:
         self._sync_controls_state()
         if not initial:
             self._append("助手", "配置已重载成功，可以开始聊天。", persist=False)
-            messagebox.showinfo("重载成功", "已读取到配置，SeiClaw 可以使用了。")
+            messagebox.showinfo("重载成功", "已读取到配置，KunClaw 可以使用了。")
 
     def _sync_controls_state(self) -> None:
         enabled = self._has_config()
@@ -1177,8 +1177,8 @@ class DesktopChatApp:
             elif "20037" in err_s or "function call is not supported" in low:
                 err_s += (
                     "\n\n【提示】硅基上部分 VL 模型不支持 function calling。"
-                    "请更新到最新 SeiClaw：含 tools 的请求会自动改用 `SEICLAW_TOOL_MODEL`（默认 Qwen2.5-72B-Instruct）。"
-                    "若仍报错，请在 .env 将 `SEICLAW_TOOL_MODEL` 设为你账号下可用的**纯文本**模型 ID。"
+                    "请更新到最新 KunClaw：含 tools 的请求会自动改用 `KUNCLAW_TOOL_MODEL`（默认 Qwen2.5-72B-Instruct）。"
+                    "若仍报错，请在 .env 将 `KUNCLAW_TOOL_MODEL` 设为你账号下可用的**纯文本**模型 ID。"
                 )
             elif "20012" in err_s or "model does not exist" in low:
                 err_s += (
@@ -1286,7 +1286,7 @@ class DesktopChatApp:
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 2))
         ttk.Label(
             frame,
-            text="提示：需本机已安装 adb 并在 PATH；默认开启，可在 .env 写 SEICLAW_ENABLE_ADB=0 关闭。",
+            text="提示：需本机已安装 adb 并在 PATH；默认开启，可在 .env 写 KUNCLAW_ENABLE_ADB=0 关闭。",
             style="Muted.TLabel",
         ).grid(row=4, column=0, columnspan=3, sticky="w")
 
@@ -1297,7 +1297,7 @@ class DesktopChatApp:
         ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 2))
         ttk.Label(
             frame,
-            text="提示：默认开启本机 shell；保存到 .env 写 SEICLAW_ENABLE_HOST_SHELL=0 可关闭。保存后本会话会自动重载工具。",
+            text="提示：默认开启本机 shell；保存到 .env 写 KUNCLAW_ENABLE_HOST_SHELL=0 可关闭。保存后本会话会自动重载工具。",
             style="Muted.TLabel",
         ).grid(row=6, column=0, columnspan=3, sticky="w")
 

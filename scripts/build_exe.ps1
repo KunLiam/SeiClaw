@@ -1,7 +1,7 @@
 Param(
     [switch]$Clean,
     [switch]$Release,
-    # Single SeiClaw.exe only (no _internal folder). Same total size roughly; slower cold start (extracts to TEMP).
+    # Single KunClaw.exe only (no _internal folder). Same total size roughly; slower cold start (extracts to TEMP).
     [switch]$OneFile
 )
 
@@ -17,7 +17,7 @@ if ($Release) {
 if ($Clean) {
     Remove-Item -Recurse -Force "$repoRoot\build" -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force "$repoRoot\dist" -ErrorAction SilentlyContinue
-    Remove-Item -Force "$repoRoot\SeiClaw.spec" -ErrorAction SilentlyContinue
+    Remove-Item -Force "$repoRoot\KunClaw.spec" -ErrorAction SilentlyContinue
 }
 
 if ($Release) {
@@ -34,7 +34,7 @@ if ($Release) {
 
 $pyiArgs = @(
   "--noconfirm",
-  "--name", "SeiClaw",
+  "--name", "KunClaw",
   "--windowed",
   "--hidden-import", "jiter.jiter",
   "--collect-all", "jiter",
@@ -67,7 +67,7 @@ $pyiArgs = @(
   "--exclude-module", "tables",
   "--exclude-module", "sqlalchemy",
   "--paths", "$repoRoot\src",
-  "$repoRoot\scripts\seiclaw_gui_launcher.py"
+  "$repoRoot\scripts\kunclaw_gui_launcher.py"
 )
 
 if ($Clean) {
@@ -87,11 +87,11 @@ python -m PyInstaller @pyiArgs
 
 Write-Host ""
 if ($OneFile) {
-    Write-Host "Build complete (one-file): $repoRoot\dist\SeiClaw.exe"
+    Write-Host "Build complete (one-file): $repoRoot\dist\KunClaw.exe"
     Write-Host "Distribute only this exe; put .env beside it or set OPENAI_API_KEY in the system environment."
 } else {
-    Write-Host "Build complete (one-dir): $repoRoot\dist\SeiClaw\SeiClaw.exe + _internal\"
-    Write-Host "Distribute the whole SeiClaw folder. Put .env next to the exe, or set OPENAI_API_KEY in the system environment."
+    Write-Host "Build complete (one-dir): $repoRoot\dist\KunClaw\KunClaw.exe + _internal\"
+    Write-Host "Distribute the whole KunClaw folder. Put .env next to the exe, or set OPENAI_API_KEY in the system environment."
 }
 if ($Release) {
     Write-Host "Build mode: release (clean + pip upgrade)."

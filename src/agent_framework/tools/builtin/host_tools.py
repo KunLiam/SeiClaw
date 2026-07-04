@@ -1,4 +1,4 @@
-"""本机 shell 命令工具（高风险；默认开启，可用 SEICLAW_ENABLE_HOST_SHELL=0 关闭）。"""
+"""本机 shell 命令工具（高风险；默认开启，可用 KUNCLAW_ENABLE_HOST_SHELL=0 关闭）。"""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ import os
 import subprocess
 from typing import Any, Dict, List
 
-from agent_framework.harness.env_flags import seiclaw_feature_enabled
+from agent_framework.harness.env_flags import kunclaw_feature_enabled
 from agent_framework.tools.base import Tool
 from agent_framework.tools.decorators import tool
 
 
 def _is_host_shell_enabled() -> bool:
-    return seiclaw_feature_enabled("SEICLAW_ENABLE_HOST_SHELL", default=True)
+    return kunclaw_feature_enabled("KUNCLAW_ENABLE_HOST_SHELL", default=True)
 
 
 def _truncate(s: str, limit: int) -> str:
@@ -36,7 +36,7 @@ def write_file(path: str, content: str, append: bool = False) -> Dict[str, Any]:
     if not _is_host_shell_enabled():
         return {
             "ok": False,
-            "error": "本机文件工具已关闭（SEICLAW_ENABLE_HOST_SHELL=0）。在设置中勾选并保存可重新开启。",
+            "error": "本机文件工具已关闭（KUNCLAW_ENABLE_HOST_SHELL=0）。在设置中勾选并保存可重新开启。",
         }
     p = (path or "").strip().strip('"').strip("'")
     if not p:
@@ -71,7 +71,7 @@ def local_shell(command: str, working_directory: str = "") -> Dict[str, Any]:
     if not _is_host_shell_enabled():
         return {
             "ok": False,
-            "error": "本机命令工具已被关闭（SEICLAW_ENABLE_HOST_SHELL=0）。在设置中勾选并保存可重新开启。",
+            "error": "本机命令工具已被关闭（KUNCLAW_ENABLE_HOST_SHELL=0）。在设置中勾选并保存可重新开启。",
         }
     cmd = (command or "").strip()
     if not cmd:

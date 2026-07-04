@@ -3,9 +3,9 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "seiclaw"
+name = "kunclaw"
 version = "0.1.0"
-description = "SeiClaw — Seirobotics-oriented Python agent harness (LLM + memory + tools + planning + CLI)"
+description = "KunClaw — Python agent harness (LLM + memory + tools + planning + CLI)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -23,7 +23,7 @@ build = ["pyinstaller>=6.0"]
 
 [project.scripts]
 agentfw = "agent_framework.cli:main"
-seiclaw-gui = "agent_framework.gui.app:main"
+kunclaw-gui = "agent_framework.gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
